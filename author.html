@@ -58,6 +58,14 @@ input,select,textarea{font-size:16px}
 .archive-layout,.layout{gap:1rem}.pagination a{padding:.35rem .65rem;font-size:.85rem}
 .rand .thumb,.rand img{width:42px;height:60px}.topbar{font-size:.8rem}.drawer{width:94vw}
 }
+/* Engagement counts — eye (people who read/saw it) / download / heart (favourites) */
+.stats{display:flex;gap:16px;align-items:center;margin-top:10px;color:var(--muted);font-size:.82rem;line-height:1.2;flex-wrap:wrap}
+.stats .st{display:inline-flex;gap:5px;align-items:center}
+.stats svg{width:16px;height:16px;flex:none}
+.stats .fav{cursor:pointer;background:none;border:0;padding:0;color:inherit;font:inherit}
+.stats .fav:hover{color:#e11d48}
+.stats .fav.on{color:#e11d48}
+.stats .fav.on svg{fill:#e11d48}
 
 </style></head>
 <body>
@@ -79,7 +87,70 @@ input,select,textarea{font-size:16px}
 <script type="importmap">{"imports":{"firebase/app":"https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js","firebase/firestore":"https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js"}}</script>
 <script type="module">
 import { initializeApp } from "firebase/app";
-import { getFirestore, collection, getDocs, query, orderBy } from "firebase/firestore";
+import { getFirestore, collection, getDocs, query, orderBy, doc, updateDoc, increment } from "firebase/firestore";
+let db=null;
+/* ---- Engagement counts: eye = people who read/saw it, download = downloads,
+   heart = people who made it favourite. The numbers live on each item in
+   Firestore (views / downloads / favorites); the admin can edit them in the
+   dashboard. Visitors can only add +1 — the Firestore rules enforce that. */
+const fmtN=n=>{n=Math.max(0,Number(n)||0);if(n>=1e6)return (n/1e6).toFixed(1).replace(/\.0$/,"")+"M";if(n>=1e3)return (n/1e3).toFixed(1).replace(/\.0$/,"")+"k";return String(n)};
+const EYE_SVG='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const DL_SVG='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>';
+const HRT_SVG='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>';
+function lsArr(k){try{return JSON.parse(localStorage.getItem(k)||"[]")}catch(e){return[]}}
+function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
+async function bumpCount(coll,id,field){
+  if(!db||!id) return;
+  try{ await updateDoc(doc(db,coll,id),{[field]:increment(1)}); }
+  catch(e){ /* counting starts once the updated Firestore rules are published */ }
+}
+function markSeen(coll,id){
+  const key=coll+":"+id, seen=lsArr("ibnnak_seen");
+  if(seen.includes(key)) return;
+  seen.push(key); lsSet("ibnnak_seen",seen);
+  bumpCount(coll,id,"views");
+}
+function favCounted(coll,id){
+  const key=coll+":"+id, done=lsArr("ibnnak_fav_counted");
+  if(done.includes(key)) return false;
+  done.push(key); lsSet("ibnnak_fav_counted",done);
+  bumpCount(coll,id,"favorites");
+  return true;
+}
+function isFav(coll,id){
+  return coll==="products" ? lsArr("abk_wish").includes(id) : lsArr("ibnnak_favs").includes(coll+":"+id);
+}
+function statsRow(coll,item){
+  const favs=Math.max(0,Number(item.favorites)||0);
+  return `<div class="stats"><span class="st" title="People who read / saw this">${EYE_SVG}${fmtN(item.views)}</span><span class="st" title="Downloads">${DL_SVG}${fmtN(item.downloads)}</span><button type="button" class="st fav${isFav(coll,item.id)?" on":""}" data-fav="${coll}:${item.id}" data-fav-raw="${favs}" title="Make favourite" aria-label="Make favourite">${HRT_SVG}<span data-fav-n>${fmtN(favs)}</span></button></div>`;
+}
+function wireFavButtons(scope){
+  (scope||document).querySelectorAll("[data-fav]").forEach(b=>{
+    if(b._favWired) return; b._favWired=true;
+    b.addEventListener("click",e=>{
+      e.preventDefault(); e.stopPropagation();
+      const i=b.dataset.fav.indexOf(":");
+      const coll=b.dataset.fav.slice(0,i), id=b.dataset.fav.slice(i+1);
+      let on;
+      if(coll==="products"){
+        let wish=lsArr("abk_wish"); on=wish.includes(id);
+        wish=on?wish.filter(x=>x!==id):[...wish,id]; lsSet("abk_wish",wish);
+        if(window.syncWishFromStorage) window.syncWishFromStorage();
+      }else{
+        let favs=lsArr("ibnnak_favs"); const key=coll+":"+id; on=favs.includes(key);
+        favs=on?favs.filter(x=>x!==key):[...favs,key]; lsSet("ibnnak_favs",favs);
+      }
+      b.classList.toggle("on",!on);
+      if(!on && favCounted(coll,id)){
+        const raw=(Number(b.dataset.favRaw)||0)+1;
+        b.dataset.favRaw=raw;
+        const n=b.querySelector("[data-fav-n]"); if(n) n.textContent=fmtN(raw);
+        if(window.onFavCounted) window.onFavCounted(coll,id);
+      }
+    });
+  });
+}
+;
 const $=id=>document.getElementById(id); const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function applyTheme(t){document.documentElement.dataset.theme=t;try{localStorage.setItem("abk_theme",t)}catch(e){}var b=$("themeToggle");if(b)b.textContent=t==="dark"?"☀ Light mode":"◐ Dark mode"}
 let savedTheme="light"; try{savedTheme=localStorage.getItem("abk_theme")||"light"}catch(e){} applyTheme(savedTheme);
@@ -94,13 +165,13 @@ $("yr").textContent=new Date().getFullYear();
 if(!author){$("authorName").textContent="All authors";$("authorMeta").textContent="Choose an author to see their books and articles.";$("allAuthors").style.display="block"}
 else {$("authorName").textContent=author; document.title="Ibnaak — "+author}
 if(typeof FIREBASE_CONFIGURED==="undefined"||!FIREBASE_CONFIGURED){$("bookGrid").innerHTML='<div class="empty">Firebase not configured.</div>';return}
-try{const app=initializeApp(firebaseConfig);const db=getFirestore(app,"default");const [pSnap,bSnap]=await Promise.all([getDocs(query(collection(db,"products"),orderBy("createdAt","desc"))),getDocs(query(collection(db,"posts"),orderBy("createdAt","desc")))]);const products=pSnap.docs.map(d=>({id:d.id,...d.data()}));const posts=bSnap.docs.map(d=>({id:d.id,...d.data()}));
+try{const app=initializeApp(firebaseConfig);db=getFirestore(app,"default");const [pSnap,bSnap]=await Promise.all([getDocs(query(collection(db,"products"),orderBy("createdAt","desc"))),getDocs(query(collection(db,"posts"),orderBy("createdAt","desc")))]);const products=pSnap.docs.map(d=>({id:d.id,...d.data()}));const posts=bSnap.docs.map(d=>({id:d.id,...d.data()}));
 const authors={};products.forEach(p=>{if(p.author)authors[p.author]=(authors[p.author]||0)+1});posts.forEach(p=>{if(p.author)authors[p.author]=(authors[p.author]||0)+1});
 if(!author){$("authorList").innerHTML=Object.entries(authors).sort((a,b)=>b[1]-a[1]).map(([a,n])=>`<p><a href="author.html?author=${encodeURIComponent(a)}">${esc(a)}</a> <span style="color:var(--muted)">(${n})</span></p>`).join("")||'<p style="color:var(--muted)">No authors yet.</p>';$("bookGrid").innerHTML='<div class="empty">Choose an author above.</div>';$("postGrid").innerHTML='<div class="empty">Choose an author above.</div>';return}
 const books=products.filter(p=>p.author===author);const arts=posts.filter(p=>p.author===author);
 $("authorMeta").textContent=books.length+" book"+(books.length===1?"":"s")+" · "+arts.length+" article"+(arts.length===1?"":"s")+" on Ibnaak by "+author+".";
-$("bookGrid").innerHTML=books.length?books.map(p=>`<div class="card" onclick="location.href='book.html?id=${encodeURIComponent(p.id)}'">${pThumb(p)?`<img src="${esc(pThumb(p))}" alt="" loading="lazy">`:`<div class="ph">${esc(p.name.split(" ").map(w=>w[0]).slice(0,3).join(""))}</div>`}<div class="card-body"><h3>${esc(p.name)}</h3><p>${esc(p.author||"")}</p></div></div>`).join(""):'<div class="empty">No books by this author yet.</div>';
-$("postGrid").innerHTML=arts.length?arts.map(p=>`<a class="post" href="post.html?id=${encodeURIComponent(p.id)}" target="_blank"><div class="body"><h3>${esc(p.title)}</h3><p>${esc((p.body||"").slice(0,140))}…</p></div></a>`).join(""):'<div class="empty">No articles by this author yet.</div>';
+$("bookGrid").innerHTML=books.length?books.map(p=>`<div class="card" onclick="location.href='book.html?id=${encodeURIComponent(p.id)}'">${pThumb(p)?`<img src="${esc(pThumb(p))}" alt="" loading="lazy">`:`<div class="ph">${esc(p.name.split(" ").map(w=>w[0]).slice(0,3).join(""))}</div>`}<div class="card-body"><h3>${esc(p.name)}</h3><p>${esc(p.author||"")}</p>${statsRow("products",p)}</div></div>`).join(""):'<div class="empty">No books by this author yet.</div>';
+$("postGrid").innerHTML=arts.length?arts.map(p=>`<a class="post" href="post.html?id=${encodeURIComponent(p.id)}" target="_blank"><div class="body"><h3>${esc(p.title)}</h3><p>${esc((p.body||"").slice(0,140))}…</p>${statsRow("posts",p)}</div></a>`).join(""):'<div class="empty">No articles by this author yet.</div>';wireFavButtons(document);
 }catch(e){$("bookGrid").innerHTML='<div class="empty">Could not load: '+esc(e.message)+'</div>'}
 })();
 </script>
