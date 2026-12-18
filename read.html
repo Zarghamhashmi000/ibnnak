@@ -89,7 +89,7 @@
 <link rel="stylesheet" href="assets/library-theme.css?v=4">
 </head>
 <body>
-<div class="lib-topbar"><div class="wrap"><div><a href="index.html">Home</a><a href="books.html">Books</a><a href="articles.html">Articles</a></div><div><a href="admin.html">Admin</a></div></div></div>
+<div class="lib-topbar"><div class="wrap"><div><a href="index.html">Home</a><a href="books.html">Books</a><a href="library.html">Library</a><a href="articles.html">Articles</a></div><div><a href="admin.html">Admin</a></div></div></div>
 
 
 <header>
@@ -98,6 +98,7 @@
     <nav class="nav-links">
       <a href="index.html">Home Page</a>
       <a href="books.html" class="here">Books</a>
+      <a href="library.html">Library</a>
       <a href="articles.html">Articles</a>
       <a href="quotations.html">Quotations</a>
       <a href="videos.html">Videos</a>
@@ -106,7 +107,7 @@
     <button class="theme-btn" id="themeToggle" aria-label="Switch to dark mode"></button>
   </div>
 </header>
-<nav class="lib-nav"><div class="wrap"><a href="index.html">Home Page</a><a href="books.html" class="active">Books</a><a href="articles.html">Articles</a><a href="quotations.html">Quotations</a><a href="videos.html">Videos</a><a href="palmistry.html">Palmistry</a><a href="submit.html">Submit</a></div></nav>
+<nav class="lib-nav"><div class="wrap"><a href="index.html">Home Page</a><a href="books.html" class="active">Books</a><a href="library.html">Library</a><a href="articles.html">Articles</a><a href="quotations.html">Quotations</a><a href="videos.html">Videos</a><a href="palmistry.html">Palmistry</a><a href="submit.html">Submit</a></div></nav>
 
 
 <main>
@@ -226,6 +227,7 @@ function wireFavButtons(scope){
 ;
 
 const root = document.getElementById("readerRoot");
+let BOOK_PAGE = "book.html";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 /* URL allowlist for links and frames: only https: and site-relative paths.
    esc() stops markup injection but NOT javascript:/data: URLs — those would
@@ -240,7 +242,7 @@ function safeUrl(u){
 }
 
 function showState(title, text, bookId){
-  const back = bookId ? `<p style="margin-top:14px"><a href="book.html?id=${encodeURIComponent(bookId)}">← Back to book</a></p>` : "";
+  const back = bookId ? `<p style="margin-top:14px"><a href="${BOOK_PAGE}?id=${encodeURIComponent(bookId)}">← Back to book</a></p>` : "";
   root.innerHTML = `<div class="state"><h2>${esc(title)}</h2><p>${esc(text)}</p>${back}</div>`;
 }
 
@@ -290,9 +292,13 @@ function renderPageViewer(p, pages){
 }
 
 (async function(){
-  const id = new URLSearchParams(location.search).get("id");
+  const params = new URLSearchParams(location.search);
+  const id = params.get("id");
+  const isLib = params.get("lib") === "1";
+  const COLL = isLib ? "libraryBooks" : "products";
+  BOOK_PAGE = isLib ? "library-book.html" : "book.html";
   if (!id){ showState("No book selected", "This link is missing its book. Head back to the Books page to browse the shelves."); return; }
-  document.getElementById("backToBook").href = "book.html?id=" + encodeURIComponent(id);
+  document.getElementById("backToBook").href = BOOK_PAGE + "?id=" + encodeURIComponent(id);
   if (typeof FIREBASE_CONFIGURED === "undefined" || !FIREBASE_CONFIGURED){
     showState("Book not available yet", "The library is still being set up — please check back soon.", id);
     return;
@@ -300,10 +306,10 @@ function renderPageViewer(p, pages){
   try{
     const app = initializeApp(firebaseConfig);
     db = getFirestore(app, "default");
-    const snap = await getDoc(doc(db, "products", id));
+    const snap = await getDoc(doc(db, COLL, id));
     if (!snap.exists()){ showState("Book not found", "This book may have been moved or removed.", id); return; }
     const p = { id: snap.id, ...snap.data() };
-    markSeen("products", p.id);
+    markSeen(COLL, p.id);
     document.title = (p.name || "Book") + " — Read Online — Ibnaak";
     document.getElementById("readerTitle").textContent = p.name || "Read Online";
     /* Books hosted inside Ibnaak: read the site's own file — nothing is fetched from outside.
@@ -313,7 +319,7 @@ function renderPageViewer(p, pages){
        guarded by safeUrl(), which blocks javascript:/data: URLs — do not re-add it. */
     try{
       const localMap = await (await fetch("books-data.json", {cache:"no-store"})).json();
-      const local = localMap && localMap[p.id];
+      const local = !isLib && localMap && localMap[p.id];
       if (local && local.file){
         const parts = (local.parts && local.parts.length > 1) ? local.parts : null;
         const partNav = parts ? `<div class="part-nav" id="partNav">${parts.map((f, i) => `<button class="btn btn-outline${i === 0 ? " on" : ""}" data-part="${i}">Part ${i + 1}</button>`).join("")}</div>` : "";
