@@ -63,6 +63,14 @@ input,select,textarea{font-size:16px}
 .archive-layout,.layout{gap:1rem}.pagination a{padding:.35rem .65rem;font-size:.85rem}
 .rand .thumb,.rand img{width:42px;height:60px}.topbar{font-size:.8rem}.drawer{width:94vw}
 }
+/* Engagement counts — eye (people who read/saw it) / download / heart (favourites) */
+.stats{display:flex;gap:16px;align-items:center;margin-top:10px;color:var(--muted);font-size:.82rem;line-height:1.2;flex-wrap:wrap}
+.stats .st{display:inline-flex;gap:5px;align-items:center}
+.stats svg{width:16px;height:16px;flex:none}
+.stats .fav{cursor:pointer;background:none;border:0;padding:0;color:inherit;font:inherit}
+.stats .fav:hover{color:#e11d48}
+.stats .fav.on{color:#e11d48}
+.stats .fav.on svg{fill:#e11d48}
 
 </style>
 </head>
@@ -123,7 +131,69 @@ input,select,textarea{font-size:16px}
 <script type="importmap">{"imports":{"firebase/app":"https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js","firebase/firestore":"https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js"}}</script>
 <script type="module">
 import { initializeApp } from "firebase/app";
-import { getFirestore, collection, getDocs, getDoc, doc, query, orderBy } from "firebase/firestore";
+import { getFirestore, collection, getDocs, getDoc, doc, query, orderBy, updateDoc, increment } from "firebase/firestore";
+/* ---- Engagement counts: eye = people who read/saw it, download = downloads,
+   heart = people who made it favourite. The numbers live on each item in
+   Firestore (views / downloads / favorites); the admin can edit them in the
+   dashboard. Visitors can only add +1 — the Firestore rules enforce that. */
+const fmtN=n=>{n=Math.max(0,Number(n)||0);if(n>=1e6)return (n/1e6).toFixed(1).replace(/\.0$/,"")+"M";if(n>=1e3)return (n/1e3).toFixed(1).replace(/\.0$/,"")+"k";return String(n)};
+const EYE_SVG='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const DL_SVG='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>';
+const HRT_SVG='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>';
+function lsArr(k){try{return JSON.parse(localStorage.getItem(k)||"[]")}catch(e){return[]}}
+function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
+async function bumpCount(coll,id,field){
+  if(!db||!id) return;
+  try{ await updateDoc(doc(db,coll,id),{[field]:increment(1)}); }
+  catch(e){ /* counting starts once the updated Firestore rules are published */ }
+}
+function markSeen(coll,id){
+  const key=coll+":"+id, seen=lsArr("ibnnak_seen");
+  if(seen.includes(key)) return;
+  seen.push(key); lsSet("ibnnak_seen",seen);
+  bumpCount(coll,id,"views");
+}
+function favCounted(coll,id){
+  const key=coll+":"+id, done=lsArr("ibnnak_fav_counted");
+  if(done.includes(key)) return false;
+  done.push(key); lsSet("ibnnak_fav_counted",done);
+  bumpCount(coll,id,"favorites");
+  return true;
+}
+function isFav(coll,id){
+  return coll==="products" ? lsArr("abk_wish").includes(id) : lsArr("ibnnak_favs").includes(coll+":"+id);
+}
+function statsRow(coll,item){
+  const favs=Math.max(0,Number(item.favorites)||0);
+  return `<div class="stats"><span class="st" title="People who read / saw this">${EYE_SVG}${fmtN(item.views)}</span><span class="st" title="Downloads">${DL_SVG}${fmtN(item.downloads)}</span><button type="button" class="st fav${isFav(coll,item.id)?" on":""}" data-fav="${coll}:${item.id}" data-fav-raw="${favs}" title="Make favourite" aria-label="Make favourite">${HRT_SVG}<span data-fav-n>${fmtN(favs)}</span></button></div>`;
+}
+function wireFavButtons(scope){
+  (scope||document).querySelectorAll("[data-fav]").forEach(b=>{
+    if(b._favWired) return; b._favWired=true;
+    b.addEventListener("click",e=>{
+      e.preventDefault(); e.stopPropagation();
+      const i=b.dataset.fav.indexOf(":");
+      const coll=b.dataset.fav.slice(0,i), id=b.dataset.fav.slice(i+1);
+      let on;
+      if(coll==="products"){
+        let wish=lsArr("abk_wish"); on=wish.includes(id);
+        wish=on?wish.filter(x=>x!==id):[...wish,id]; lsSet("abk_wish",wish);
+        if(window.syncWishFromStorage) window.syncWishFromStorage();
+      }else{
+        let favs=lsArr("ibnnak_favs"); const key=coll+":"+id; on=favs.includes(key);
+        favs=on?favs.filter(x=>x!==key):[...favs,key]; lsSet("ibnnak_favs",favs);
+      }
+      b.classList.toggle("on",!on);
+      if(!on && favCounted(coll,id)){
+        const raw=(Number(b.dataset.favRaw)||0)+1;
+        b.dataset.favRaw=raw;
+        const n=b.querySelector("[data-fav-n]"); if(n) n.textContent=fmtN(raw);
+        if(window.onFavCounted) window.onFavCounted(coll,id);
+      }
+    });
+  });
+}
+;
 let db=null; const site={heroTitle:"Free ebooks to read online",heroSubtitle:"Browse by category and author. Reading is free — downloading is on the book's own download page only.",aboutText:"Ibnaak is a free online library. Every book can be read online, free. Downloading is a separate step, on the book's own download page only."};
 let categories=[],products=[],posts=[],quotations=[];
 const DEFAULT_CATEGORIES=["Islamic Books","Psychology","Self-Help","Fiction & Novels","History","Children's Books","Palmistry"];
@@ -153,8 +223,8 @@ const catLabel=p=>{const c=catMap()[p.categoryId];if(!c)return "Books";if(c.pare
 const pImages=p=>(p.images&&p.images.length?p.images:(p.imageUrl?[p.imageUrl]:[]));
 const pThumb=p=>pImages(p)[0]||"";
 const HEART='<svg viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>';
-function card(p){const wished=wish.includes(p.id);const initials=p.name.split(" ").map(w=>w[0]).slice(0,3).join("");return `<div class="card" data-id="${p.id}"><button class="wish-heart${wished?" on":""}" data-wish="${p.id}" aria-label="Save book">${HEART}</button>${pThumb(p)?`<img src="${esc(pThumb(p))}" alt="${esc(p.name)}" loading="lazy">`:`<div class="ph">${esc(initials)}</div>`}<div class="card-body"><div class="cat">${catLabel(p)}</div><h3>${esc(p.name)}</h3><p>${p.author?`<a href="author.html?author=${encodeURIComponent(p.author)}" onclick="event.stopPropagation()">${esc(p.author)}</a>`:""}</p><p><span class="badge">PDF</span></p></div></div>`}
-function wire(scope){scope.querySelectorAll("[data-wish]").forEach(b=>b.onclick=e=>{e.stopPropagation();toggleWish(b.dataset.wish)});scope.querySelectorAll(".card[data-id]").forEach(c=>c.onclick=()=>{location.href="book.html?id="+encodeURIComponent(c.dataset.id)})}
+function card(p){const wished=wish.includes(p.id);const initials=p.name.split(" ").map(w=>w[0]).slice(0,3).join("");return `<div class="card" data-id="${p.id}"><button class="wish-heart${wished?" on":""}" data-wish="${p.id}" aria-label="Save book">${HEART}</button>${pThumb(p)?`<img src="${esc(pThumb(p))}" alt="${esc(p.name)}" loading="lazy">`:`<div class="ph">${esc(initials)}</div>`}<div class="card-body"><div class="cat">${catLabel(p)}</div><h3>${esc(p.name)}</h3><p>${p.author?`<a href="author.html?author=${encodeURIComponent(p.author)}" onclick="event.stopPropagation()">${esc(p.author)}</a>`:""}</p><p><span class="badge">PDF</span></p>${statsRow("products",p)}</div></div>`}
+function wire(scope){wireFavButtons(scope);scope.querySelectorAll("[data-wish]").forEach(b=>b.onclick=e=>{e.stopPropagation();toggleWish(b.dataset.wish)});scope.querySelectorAll(".card[data-id]").forEach(c=>c.onclick=()=>{location.href="book.html?id="+encodeURIComponent(c.dataset.id)})}
 function renderGrid(el,list){if(!list.length){el.innerHTML=`<div class="empty"><h3>Coming soon</h3><p>New books are being added to the shelves.</p></div>`;return}el.innerHTML=list.map(card).join("");wire(el)}
 let page=1; const PAGE_SIZE=10;
 function renderAll(){const g=$("all");const list=products;const total=Math.max(1,Math.ceil(list.length/PAGE_SIZE));if(page>total)page=total;const slice=list.slice((page-1)*PAGE_SIZE,page*PAGE_SIZE);renderGrid(g,slice);const pg=$("pagination");let h="";for(let i=1;i<=total;i++){h+=`<a class="${i===page?"current":""}" data-page="${i}">${i}</a>`}pg.innerHTML=h;pg.querySelectorAll("a").forEach(a=>a.onclick=()=>{page=parseInt(a.dataset.page);renderAll()})}
@@ -162,9 +232,11 @@ function renderFilters(){const cats=displayCategories();const kidsOf=id=>cats.fi
 function renderDirectory(){const cats=displayCategories();const kidsOf=id=>cats.filter(c=>c.parentId===id).sort((a,b)=>(a.order||0)-(b.order||0));const col=c=>{const kids=kidsOf(c.id);const ids=[c.id,...kids.map(k=>k.id)];const books=products.filter(p=>ids.includes(p.categoryId));const subLinks=kids.map(k=>`<a href="books.html?cat=${encodeURIComponent(k.id)}">— ${esc(k.name)} (${products.filter(p=>p.categoryId===k.id).length})</a>`).join("");const bookLinks=books.slice(0,3).map(b=>`<a href="book.html?id=${encodeURIComponent(b.id)}">${esc(b.name)}</a>`).join("");return `<div><h3>${esc(c.name)} (${books.length})</h3>${subLinks}${bookLinks||`<a href="books.html">View all</a>`}</div>`};const parents=cats.filter(c=>!c.parentId).sort((a,b)=>(a.order||0)-(b.order||0));const orphans=cats.filter(c=>c.parentId&&!catMap()[c.parentId]);$("directory").innerHTML=parents.map(col).join("")+orphans.map(col).join("")}
 function renderRandom(){const arr=[...products].sort(()=>Math.random()-0.5).slice(0,6);$("random").innerHTML=arr.map(p=>`<div class="rand">${pThumb(p)?`<img src="${esc(pThumb(p))}" alt="">`:`<div class="thumb">${esc(p.name.split(" ").map(w=>w[0]).slice(0,2).join(""))}</div>`}<div><a href="book.html?id=${encodeURIComponent(p.id)}">${esc(p.name)}</a><p>${p.author?`<a href="author.html?author=${encodeURIComponent(p.author)}" onclick="event.stopPropagation()">${esc(p.author)}</a>`:""}</p></div></div>`).join("")}
 function renderQuote(){const sec=$("quoteShelf");if(!quotations.length){sec.style.display="none";return}const day=Math.floor(Date.now()/86400000);const q=quotations[day%quotations.length];if(!q||(!q.text&&!q.imageUrl)){sec.style.display="none";return}const img=$("quoteImg");if(q.imageUrl&&String(q.imageUrl).startsWith("https://")){img.src=q.imageUrl;img.style.display="block"}else{img.style.display="none"}const qt=$("quoteText");const label=q.text?"\u201C"+q.text+"\u201D":(q.title||"");qt.textContent=label;qt.style.display=label?"block":"none";$("quoteAuthor").textContent=q.author?"— "+q.author:"";sec.style.display="block"}
-function renderPosts(){const w=$("teaserPosts");if(!posts.length){w.innerHTML=`<div class="empty"><h3>Coming soon</h3><p>Articles will appear here.</p></div>`;return}w.innerHTML=posts.slice(0,3).map(p=>`<a class="post" href="post.html?id=${encodeURIComponent(p.id)}" target="_blank"><div class="body"><h3>${esc(p.title)}</h3><p>${esc((p.body||"").slice(0,140))}…</p></div></a>`).join("")}
+function renderPosts(){const w=$("teaserPosts");if(!posts.length){w.innerHTML=`<div class="empty"><h3>Coming soon</h3><p>Articles will appear here.</p></div>`;return}w.innerHTML=posts.slice(0,3).map(p=>`<a class="post" href="post.html?id=${encodeURIComponent(p.id)}" target="_blank"><div class="body"><h3>${esc(p.title)}</h3><p>${esc((p.body||"").slice(0,140))}…</p>${statsRow("posts",p)}</div></a>`).join("");wireFavButtons(w)}
 function updateWishBadge(){const b=$("wishCount");b.textContent=wish.length;b.style.display=wish.length?"inline":"none"}
-function toggleWish(id){wish=wish.includes(id)?wish.filter(x=>x!==id):[...wish,id];saveWish();updateWishBadge();renderWish();renderAll();renderGrid($("fresh"),products.slice(0,5))}
+function toggleWish(id){const adding=!wish.includes(id);wish=adding?[...wish,id]:wish.filter(x=>x!==id);saveWish();if(adding&&favCounted("products",id)){const p=products.find(x=>x.id===id);if(p)p.favorites=(Number(p.favorites)||0)+1}updateWishBadge();renderWish();renderAll();renderGrid($("fresh"),products.slice(0,5))}
+window.syncWishFromStorage=function(){wish=lsArr("abk_wish");updateWishBadge();renderWish();document.querySelectorAll("[data-wish]").forEach(h=>h.classList.toggle("on",wish.includes(h.dataset.wish)))};
+window.onFavCounted=function(coll,id){const p=products.find(x=>x.id===id);if(p)p.favorites=(Number(p.favorites)||0)+1};
 function renderWish(){const w=$("wishItems"),m=Object.fromEntries(products.map(p=>[p.id,p]));const saved=wish.filter(id=>m[id]);if(!saved.length){w.innerHTML=`<div style="text-align:center;color:var(--muted);padding:40px 10px">Nothing saved yet. Tap the heart on any book.</div>`;return}w.innerHTML=saved.map(id=>{const p=m[id];return `<div class="ci">${pThumb(p)?`<img src="${esc(pThumb(p))}" alt="">`:""}<div class="info"><h4><a href="book.html?id=${encodeURIComponent(p.id)}">${esc(p.name)}</a></h4></div></div>`}).join("")}
 function openWish(){renderWish();$("wishDrawer").classList.add("open");$("overlay").classList.add("show")}
 function closeWish(){$("wishDrawer").classList.remove("open");$("overlay").classList.remove("show")}
