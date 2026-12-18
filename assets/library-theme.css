@@ -135,3 +135,12 @@ table{display:block;overflow-x:auto;max-width:100%}
    <div class="wrap nav"> — cover both (2026-11-22: the .wrap.nav pages were
    missed by the 2026-11-21 fix and stayed orange). */
 header .wrap-wide.nav, header .wrap.nav{background:var(--header-bg,#fff)}
+
+/* Engagement counts — eye (people who read/saw it) / download / heart (favourites) */
+.stats{display:flex;gap:16px;align-items:center;margin-top:10px;color:var(--muted);font-size:.82rem;line-height:1.2;flex-wrap:wrap}
+.stats .st{display:inline-flex;gap:5px;align-items:center}
+.stats svg{width:16px;height:16px;flex:none}
+.stats .fav{cursor:pointer;background:none;border:0;padding:0;color:inherit;font:inherit}
+.stats .fav:hover{color:#e11d48}
+.stats .fav.on{color:#e11d48}
+.stats .fav.on svg{fill:#e11d48}
