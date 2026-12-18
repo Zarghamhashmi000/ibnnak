@@ -84,7 +84,7 @@
   @media(max-width:900px){.nav-links{display:none}}
   header .wrap-wide.nav, header .wrap.nav{background:var(--header-bg) !important}
 </style>
-<link rel="stylesheet" href="assets/library-theme.css?v=3">
+<link rel="stylesheet" href="assets/library-theme.css?v=4">
 </head>
 <body>
 <div class="lib-topbar"><div class="wrap"><div><a href="index.html">Home</a><a href="books.html">Books</a><a href="articles.html">Articles</a></div><div><a href="admin.html">Admin</a></div></div></div>
@@ -162,7 +162,70 @@
 </script>
 <script type="module">
 import { initializeApp } from "firebase/app";
-import { getFirestore, collection, getDocs, query, orderBy } from "firebase/firestore";
+import { getFirestore, collection, getDocs, query, orderBy, doc, updateDoc, increment } from "firebase/firestore";
+let db=null;
+/* ---- Engagement counts: eye = people who read/saw it, download = downloads,
+   heart = people who made it favourite. The numbers live on each item in
+   Firestore (views / downloads / favorites); the admin can edit them in the
+   dashboard. Visitors can only add +1 — the Firestore rules enforce that. */
+const fmtN=n=>{n=Math.max(0,Number(n)||0);if(n>=1e6)return (n/1e6).toFixed(1).replace(/\.0$/,"")+"M";if(n>=1e3)return (n/1e3).toFixed(1).replace(/\.0$/,"")+"k";return String(n)};
+const EYE_SVG='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const DL_SVG='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>';
+const HRT_SVG='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>';
+function lsArr(k){try{return JSON.parse(localStorage.getItem(k)||"[]")}catch(e){return[]}}
+function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
+async function bumpCount(coll,id,field){
+  if(!db||!id) return;
+  try{ await updateDoc(doc(db,coll,id),{[field]:increment(1)}); }
+  catch(e){ /* counting starts once the updated Firestore rules are published */ }
+}
+function markSeen(coll,id){
+  const key=coll+":"+id, seen=lsArr("ibnnak_seen");
+  if(seen.includes(key)) return;
+  seen.push(key); lsSet("ibnnak_seen",seen);
+  bumpCount(coll,id,"views");
+}
+function favCounted(coll,id){
+  const key=coll+":"+id, done=lsArr("ibnnak_fav_counted");
+  if(done.includes(key)) return false;
+  done.push(key); lsSet("ibnnak_fav_counted",done);
+  bumpCount(coll,id,"favorites");
+  return true;
+}
+function isFav(coll,id){
+  return coll==="products" ? lsArr("abk_wish").includes(id) : lsArr("ibnnak_favs").includes(coll+":"+id);
+}
+function statsRow(coll,item){
+  const favs=Math.max(0,Number(item.favorites)||0);
+  return `<div class="stats"><span class="st" title="People who read / saw this">${EYE_SVG}${fmtN(item.views)}</span><span class="st" title="Downloads">${DL_SVG}${fmtN(item.downloads)}</span><button type="button" class="st fav${isFav(coll,item.id)?" on":""}" data-fav="${coll}:${item.id}" data-fav-raw="${favs}" title="Make favourite" aria-label="Make favourite">${HRT_SVG}<span data-fav-n>${fmtN(favs)}</span></button></div>`;
+}
+function wireFavButtons(scope){
+  (scope||document).querySelectorAll("[data-fav]").forEach(b=>{
+    if(b._favWired) return; b._favWired=true;
+    b.addEventListener("click",e=>{
+      e.preventDefault(); e.stopPropagation();
+      const i=b.dataset.fav.indexOf(":");
+      const coll=b.dataset.fav.slice(0,i), id=b.dataset.fav.slice(i+1);
+      let on;
+      if(coll==="products"){
+        let wish=lsArr("abk_wish"); on=wish.includes(id);
+        wish=on?wish.filter(x=>x!==id):[...wish,id]; lsSet("abk_wish",wish);
+        if(window.syncWishFromStorage) window.syncWishFromStorage();
+      }else{
+        let favs=lsArr("ibnnak_favs"); const key=coll+":"+id; on=favs.includes(key);
+        favs=on?favs.filter(x=>x!==key):[...favs,key]; lsSet("ibnnak_favs",favs);
+      }
+      b.classList.toggle("on",!on);
+      if(!on && favCounted(coll,id)){
+        const raw=(Number(b.dataset.favRaw)||0)+1;
+        b.dataset.favRaw=raw;
+        const n=b.querySelector("[data-fav-n]"); if(n) n.textContent=fmtN(raw);
+        if(window.onFavCounted) window.onFavCounted(coll,id);
+      }
+    });
+  });
+}
+;
 
 const grid = document.getElementById("videoGrid");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -192,7 +255,7 @@ function ytId(url){
   }
   try{
     const app = initializeApp(firebaseConfig);
-    const db = getFirestore(app, "default");
+    db = getFirestore(app, "default");
     const snap = await getDocs(query(collection(db, "videos"), orderBy("createdAt", "desc")));
     const videos = snap.docs.map(d => ({id: d.id, ...d.data()}));
     if (!videos.length){ state("Videos Coming Soon", "New talks are being added — please check back soon."); return; }
@@ -207,10 +270,13 @@ function ytId(url){
         <div class="v-body">
           <h3>${esc(v.title || "")}</h3>
           ${v.description ? `<p>${esc(v.description)}</p>` : ""}
+          ${statsRow("videos",v)}
           <div class="watch">Watch on YouTube ↗</div>
         </div>
       </a>`;
     }).join("");
+    wireFavButtons(grid);
+    videos.forEach(v => markSeen("videos", v.id));
   }catch(e){
     console.warn("[Ibnaak] Could not load videos:", e.message);
     state("Could not load videos", "Please check your connection and try again.");
