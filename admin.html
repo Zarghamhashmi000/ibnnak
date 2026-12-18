@@ -122,6 +122,7 @@
   </div>
   <div class="tabs"><div class="wrap" style="padding:0 20px">
     <button class="tab active" data-tab="products">Books</button>
+    <button class="tab" data-tab="library">Library</button>
     <button class="tab" data-tab="categories">Categories</button>
     <button class="tab" data-tab="content">Site Content</button>
     <button class="tab" data-tab="blog">Blog</button>
@@ -161,6 +162,56 @@
         </div>
       </div>
       <div id="productList"></div>
+    </div>
+
+    <!-- LIBRARY (separate collection — admin uploads only) -->
+    <div class="pane" id="pane-library">
+      <div class="pane-head"><h2>Library</h2></div>
+      <p class="muted" style="margin-bottom:14px">The Library is a <b>separate collection</b> from the main Books — only you can add books here, from this tab. It has its own categories with <b>three levels</b>: category → sub-category → sub-sub-category. Books can be by any author, in any language.</p>
+
+      <div class="pane-head"><h2 style="font-size:1.2rem">Library Categories</h2><button class="btn btn-brand btn-sm" id="addLibCatBtn" style="width:auto">+ Add Category</button></div>
+      <div class="card hidden-form" id="libCatFormCard">
+        <h3 id="lcTitle">Add Library Category</h3>
+        <input type="hidden" id="lcId">
+        <div class="frow">
+          <div class="field"><label>Category name *</label><input id="lcName" placeholder="e.g. Literature"></div>
+          <div class="field"><label>Parent category</label><select id="lcParent"></select><small>Leave as top level, or pick a parent to make this a sub-category. Sub-categories can have their own sub-categories (3 levels total).</small></div>
+          <div class="field"><label>Sort order <small class="muted">(lower shows first)</small></label><input id="lcOrder" type="number" value="0"></div>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:6px">
+          <button class="btn btn-brand btn-sm" id="lcSave" style="width:auto">Save Category</button>
+          <button class="btn btn-ghost btn-sm" id="lcCancel">Cancel</button>
+        </div>
+      </div>
+      <div id="libCatList"></div>
+
+      <div class="pane-head" style="margin-top:34px"><h2 style="font-size:1.2rem">Library Books</h2><button class="btn btn-brand btn-sm" id="addLibBookBtn" style="width:auto">+ Add Library Book</button></div>
+      <div class="card hidden-form" id="libBookFormCard">
+        <h3 id="lbTitle">Add Library Book</h3>
+        <div class="ok" id="lbOk">Saved.</div>
+        <input type="hidden" id="lbId">
+        <div class="frow">
+          <div class="field"><label>Book title *</label><input id="lbName" placeholder="Book title"></div>
+          <div class="field"><label>Author</label><input id="lbAuthor" placeholder="Author name"></div>
+          <div class="field"><label>Language</label><input id="lbLanguage" list="lbLanguages" placeholder="e.g. Urdu"><datalist id="lbLanguages"><option value="Urdu"><option value="English"><option value="Arabic"><option value="Persian"><option value="Pashto"><option value="Sindhi"><option value="Punjabi"><option value="Hindi"><option value="Turkish"><option value="French"><option value="German"><option value="Spanish"></datalist></div>
+          <div class="field"><label>Category *</label><select id="lbCategory"></select></div>
+          <div class="field"><label>Download File URL (file lives on this site)</label><input id="lbDownloadUrl" placeholder="books/my-book.pdf"><small>Or paste a file link here. If you upload a PDF below, this fills itself in.</small></div>
+          <div class="field"><label>Book PDF — upload to Cloudflare R2</label><input id="lbPdf" type="file" accept="application/pdf"><small id="lbPdfStatus">Pick a PDF to upload it straight to R2, or paste a file link in the box above instead.</small></div>
+          <input type="hidden" id="lbCloudflareKey">
+          <div class="field"><label>Download Price</label><input id="lbDownloadPrice" type="number" min="0" placeholder="e.g. 500"></div>
+          <div class="field"><label>Pages (optional)</label><input id="lbPageCount" type="number" min="0" placeholder="e.g. 320"></div>
+          <div class="field"><label>Cover &amp; Page Photos <small style="font-weight:400;color:#7d7466">(cover first, then readable pages — you can select more than one)</small></label><input id="lbImage" type="file" accept="image/*" multiple><div class="thumbs" id="lbThumbs"></div></div>
+          <div class="field"><label>👁 Reads <small class="muted">(eye count — real visitors add to it; you can edit)</small></label><input id="lbViews" type="number" min="0" value="0"></div>
+          <div class="field"><label>⬇ Downloads</label><input id="lbDownloads" type="number" min="0" value="0"></div>
+          <div class="field"><label>♥ Favourites</label><input id="lbFavorites" type="number" min="0" value="0"></div>
+          <div class="field full"><label>Description</label><textarea id="lbDesc" placeholder="About the book — edition, pages, language, what's inside…"></textarea></div>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:6px">
+          <button class="btn btn-brand btn-sm" id="lbSave" style="width:auto">Save Library Book</button>
+          <button class="btn btn-ghost btn-sm" id="lbCancel">Cancel</button>
+        </div>
+      </div>
+      <div id="libBookList"></div>
     </div>
 
     <!-- CATEGORIES -->
@@ -461,7 +512,7 @@ function catLabel(id){
   return c.parentId && catMap()[c.parentId] ? catMap()[c.parentId].name + " › " + c.name : c.name;
 }
 async function refreshAll(){
-  const [cS,pS,sS,bS,qS,vS,subS,pmS] = await Promise.all([
+  const [cS,pS,sS,bS,qS,vS,subS,pmS,lbS,lcS] = await Promise.all([
     getDocs(query(collection(db,"categories"), orderBy("order"))),
     getDocs(query(collection(db,"products"), orderBy("createdAt","desc"))),
     getDoc(doc(db,"siteContent","main")),
@@ -469,7 +520,9 @@ async function refreshAll(){
     getDocs(query(collection(db,"quotations"), orderBy("createdAt","desc"))),
     getDocs(query(collection(db,"videos"), orderBy("createdAt","desc"))),
     getDocs(query(collection(db,"submissions"), orderBy("createdAt","desc"))).catch(()=>({docs:[]})),
-    getDocs(query(collection(db,"palmistry"), orderBy("createdAt","desc"))).catch(()=>({docs:[]}))
+    getDocs(query(collection(db,"palmistry"), orderBy("createdAt","desc"))).catch(()=>({docs:[]})),
+    getDocs(query(collection(db,"libraryBooks"), orderBy("createdAt","desc"))).catch(()=>({docs:[]})),
+    getDocs(query(collection(db,"libraryCategories"), orderBy("order"))).catch(()=>({docs:[]}))
   ]);
   categories = cS.docs.map(d=>({id:d.id,...d.data()}));
   products = pS.docs.map(d=>({id:d.id,...d.data()}));
@@ -479,7 +532,9 @@ async function refreshAll(){
   siteDoc = sS.exists() ? sS.data() : {};
   window._submissions = subS.docs.map(d=>({id:d.id,...d.data()}));
   window._palmistry = pmS.docs.map(d=>({id:d.id,...d.data()}));
-  renderProducts(); renderCats(); renderContent(); renderPosts(); renderQuotations(); renderVideos(); renderSubmissions(); renderPalmistry();
+  window._libBooks = lbS.docs.map(d=>({id:d.id,...d.data()}));
+  window._libCats = lcS.docs.map(d=>({id:d.id,...d.data()}));
+  renderProducts(); renderCats(); renderContent(); renderPosts(); renderQuotations(); renderVideos(); renderSubmissions(); renderPalmistry(); renderLibCats(); renderLibBooks();
 }
 // Product/blog photos upload to ImgBB (free image hosting) — Firebase Storage
 // needs a paid plan, so uploads go here instead. Key is a public client key.
@@ -971,6 +1026,259 @@ async function delPalm(id){
   if(!confirm("Delete this palmistry entry?")) return;
   try{ await deleteDoc(doc(db,"palmistry",id)); await refreshAll(); }
   catch(e){ alert("Delete failed: "+e.message); }
+}
+
+/* ---------------- library (separate collection, admin uploads only) ----------------
+   Own categories with THREE levels: category -> sub-category -> sub-sub-category.
+   Books live in libraryBooks, categories in libraryCategories — nothing here
+   touches the main Books collection. */
+const libCats = () => window._libCats || [];
+const libBooks = () => window._libBooks || [];
+const libChildren = id => libCats().filter(c => (c.parentId || "") === (id || ""))
+  .sort((a,b) => (a.order||0) - (b.order||0) || String(a.name).localeCompare(String(b.name)));
+function libDepth(id){
+  const byId = Object.fromEntries(libCats().map(c => [c.id, c]));
+  let d = 0, cur = byId[id];
+  while (cur && cur.parentId && byId[cur.parentId] && d < 6){ d++; cur = byId[cur.parentId]; }
+  return d;
+}
+function libPath(id){
+  const byId = Object.fromEntries(libCats().map(c => [c.id, c]));
+  const parts = []; let cur = byId[id]; let guard = 0;
+  while (cur && guard++ < 6){ parts.unshift(cur.name); cur = cur.parentId ? byId[cur.parentId] : null; }
+  return parts.join(" › ");
+}
+function libDescendants(id){
+  const out = [];
+  const walk = pid => libChildren(pid).forEach(k => { if (!out.includes(k.id)){ out.push(k.id); walk(k.id); } });
+  walk(id);
+  return out;
+}
+function fillLibParentSelect(sel, excludeId){
+  /* A parent may sit at level 1 or 2, so the child lands at level 2 or 3 max.
+     The category being edited and its descendants are never offered as
+     parents, so the tree can never loop back on itself. */
+  const excluded = new Set(excludeId ? [excludeId, ...libDescendants(excludeId)] : []);
+  const opts = [`<option value="">(Top level — no parent)</option>`];
+  const walk = (pid, depth) => {
+    libChildren(pid).forEach(c => {
+      if (excluded.has(c.id)) return;
+      if (depth < 2) opts.push(`<option value="${c.id}">${"— ".repeat(depth)}${esc(c.name)}</option>`);
+      if (depth < 1) walk(c.id, depth + 1);
+    });
+  };
+  walk("", 0);
+  sel.innerHTML = opts.join("");
+}
+function fillLibCatSelect(sel){
+  const opts = [];
+  const walk = (pid, depth) => {
+    libChildren(pid).forEach(c => {
+      opts.push(`<option value="${c.id}">${"— ".repeat(depth)}${esc(c.name)}</option>`);
+      walk(c.id, depth + 1);
+    });
+  };
+  walk("", 0);
+  sel.innerHTML = opts.length ? opts.join("") : `<option value="">(Add a library category first)</option>`;
+}
+function renderLibCats(){
+  const w = $("libCatList");
+  if (!libCats().length){ w.innerHTML = `<div class="card"><p class="muted">No library categories yet. Click <b>+ Add Category</b> — then use <b>+ Sub</b> on a category to add sub-categories under it, up to three levels.</p></div>`; return; }
+  const rows = [];
+  const walk = (pid, depth) => {
+    libChildren(pid).forEach(c => {
+      const nBooks = libBooks().filter(b => b.categoryId === c.id).length;
+      rows.push(`<div class="list-item" style="margin-left:${depth * 34}px">
+        <div class="info"><b>${esc(c.name)}</b><small>${depth === 0 ? "Category" : depth === 1 ? "Sub-category" : "Sub-sub-category"}${nBooks ? ` · ${nBooks} book${nBooks === 1 ? "" : "s"}` : ""}</small></div>
+        <div class="actions">
+          ${depth < 2 ? `<button class="btn btn-ghost btn-sm" data-sub-lc="${c.id}">+ Sub</button>` : ""}
+          <button class="btn btn-ghost btn-sm" data-edit-lc="${c.id}">Edit</button>
+          <button class="btn btn-danger btn-sm" data-del-lc="${c.id}">Delete</button>
+        </div></div>`);
+      walk(c.id, depth + 1);
+    });
+  };
+  walk("", 0);
+  w.innerHTML = rows.join("");
+  w.querySelectorAll("[data-sub-lc]").forEach(b => b.onclick = () => addLibSubCat(b.dataset.subLc));
+  w.querySelectorAll("[data-edit-lc]").forEach(b => b.onclick = () => editLibCat(b.dataset.editLc));
+  w.querySelectorAll("[data-del-lc]").forEach(b => b.onclick = () => delLibCat(b.dataset.delLc));
+}
+function resetLibCatForm(){
+  $("lcId").value = ""; $("lcName").value = ""; $("lcOrder").value = "0";
+  fillLibParentSelect($("lcParent"));
+  $("lcTitle").textContent = "Add Library Category";
+}
+function addLibSubCat(parentId){
+  resetLibCatForm();
+  const parent = libCats().find(c => c.id === parentId);
+  $("lcTitle").textContent = "Add Sub-category under " + (parent ? parent.name : "");
+  $("lcParent").value = parentId;
+  $("libCatFormCard").style.display = "block";
+  $("lcName").focus();
+}
+$("addLibCatBtn").onclick = () => { resetLibCatForm(); $("libCatFormCard").style.display = "block"; $("lcName").focus(); };
+$("lcCancel").onclick = () => { $("libCatFormCard").style.display = "none"; };
+function editLibCat(id){
+  const c = libCats().find(x => x.id === id); if (!c) return;
+  resetLibCatForm();
+  fillLibParentSelect($("lcParent"), id);
+  $("lcTitle").textContent = "Edit Library Category"; $("lcId").value = id;
+  $("lcName").value = c.name || ""; $("lcParent").value = c.parentId || "";
+  $("lcOrder").value = c.order || 0;
+  $("libCatFormCard").style.display = "block"; window.scrollTo({top:0, behavior:"smooth"});
+}
+$("lcSave").onclick = async () => {
+  const name = $("lcName").value.trim();
+  if (!name){ alert("Please give the category a name."); return; }
+  const parentId = $("lcParent").value || null;
+  if (parentId && libDepth(parentId) >= 2){ alert("That category is already at the third level — sub-categories can go three levels deep at most."); return; }
+  const data = {name, parentId, order: Number($("lcOrder").value) || 0};
+  try{
+    const id = $("lcId").value || null;
+    let newId = null;
+    if (id) await updateDoc(doc(db, "libraryCategories", id), data);
+    else newId = (await addDoc(collection(db, "libraryCategories"), data)).id;
+    $("libCatFormCard").style.display = "none";
+    await refreshAll();
+    if (newId && !parentId && confirm(`Add a sub-category under "${name}"?`)) addLibSubCat(newId);
+  }catch(e){ alert("Save failed: " + e.message); }
+};
+async function delLibCat(id){
+  const c = libCats().find(x => x.id === id); if (!c) return;
+  const desc = libDescendants(id);
+  const used = libBooks().filter(b => b.categoryId === id || desc.includes(b.categoryId));
+  if (used.length){ alert(`Cannot delete "${c.name}" — ${used.length} library book(s) use it or its sub-categories. Move or delete those books first.`); return; }
+  if (desc.length && !confirm(`"${c.name}" has ${desc.length} sub-categor(ies) which will also be deleted. Continue?`)) return;
+  if (!desc.length && !confirm(`Delete library category "${c.name}"?`)) return;
+  try{
+    for (const k of desc) await deleteDoc(doc(db, "libraryCategories", k));
+    await deleteDoc(doc(db, "libraryCategories", id));
+    await refreshAll();
+  }catch(e){ alert("Delete failed: " + e.message); }
+}
+
+/* Library books — same shape as main books, plus language */
+let lbKept = [], lbNewFiles = [], lbCloudflareKey = "";
+function renderLbThumbs(){
+  const w = $("lbThumbs");
+  w.innerHTML = "";
+  lbKept.forEach((u,i) => {
+    const d = document.createElement("div"); d.className = "thumb";
+    d.innerHTML = `<img src="${esc(u)}" alt=""><button aria-label="Remove photo">×</button>`;
+    d.querySelector("button").onclick = () => { lbKept.splice(i,1); renderLbThumbs(); };
+    w.appendChild(d);
+  });
+  lbNewFiles.forEach((f,i) => {
+    const url = URL.createObjectURL(f);
+    const d = document.createElement("div"); d.className = "thumb";
+    d.innerHTML = `<img src="${url}" alt=""><button aria-label="Remove photo">×</button>`;
+    d.querySelector("button").onclick = () => { URL.revokeObjectURL(url); lbNewFiles.splice(i,1); renderLbThumbs(); };
+    w.appendChild(d);
+  });
+}
+function renderLibBooks(){
+  const w = $("libBookList");
+  if (!libBooks().length){ w.innerHTML = `<div class="card"><p class="muted">No library books yet. Click <b>+ Add Library Book</b> to add the first one — it appears on the Library page instantly.</p></div>`; return; }
+  w.innerHTML = libBooks().map(p => `
+    <div class="list-item">
+      ${p.imageUrl ? `<img src="${esc(p.imageUrl)}" alt="">` : `<div class="ph">No photo</div>`}
+      <div class="info"><b>${esc(p.name)}</b><small>${esc(libPath(p.categoryId) || "Library")}${p.author ? " · by " + esc(p.author) : ""}${p.language ? " · " + esc(p.language) : ""} · 👁 ${p.views||0} · ⬇ ${p.downloads||0} · ♥ ${p.favorites||0}</small></div>
+      <div class="actions">
+        <button class="btn btn-ghost btn-sm" data-edit-lb="${p.id}">Edit</button>
+        <button class="btn btn-danger btn-sm" data-del-lb="${p.id}">Delete</button>
+      </div>
+    </div>`).join("");
+  w.querySelectorAll("[data-edit-lb]").forEach(b => b.onclick = () => editLibBook(b.dataset.editLb));
+  w.querySelectorAll("[data-del-lb]").forEach(b => b.onclick = () => delLibBook(b.dataset.delLb));
+}
+function resetLibBookForm(){
+  $("lbId").value = ""; $("lbName").value = ""; $("lbAuthor").value = ""; $("lbLanguage").value = "";
+  $("lbDesc").value = ""; $("lbImage").value = ""; $("lbOk").style.display = "none";
+  $("lbDownloadUrl").value = ""; $("lbDownloadPrice").value = ""; $("lbPageCount").value = "";
+  $("lbPdf").value = ""; $("lbCloudflareKey").value = ""; lbCloudflareKey = "";
+  $("lbPdfStatus").textContent = "Pick a PDF to upload it straight to R2, or paste a file link in the box above instead.";
+  $("lbViews").value = "0"; $("lbDownloads").value = "0"; $("lbFavorites").value = "0";
+  lbKept = []; lbNewFiles = []; renderLbThumbs();
+  $("lbTitle").textContent = "Add Library Book"; fillLibCatSelect($("lbCategory"));
+}
+$("addLibBookBtn").onclick = () => { resetLibBookForm(); $("libBookFormCard").style.display = "block"; $("lbName").focus(); };
+$("lbCancel").onclick = () => { $("libBookFormCard").style.display = "none"; };
+$("lbImage").onchange = e => {
+  for (const f of e.target.files) lbNewFiles.push(f);
+  $("lbImage").value = "";
+  renderLbThumbs();
+};
+$("lbPdf").onchange = async e => {
+  const f = e.target.files && e.target.files[0]; if (!f) return;
+  const st = $("lbPdfStatus"); const input = $("lbPdf"); input.disabled = true;
+  st.textContent = "Uploading “" + f.name + "” to R2…";
+  try{
+    const title = $("lbName").value.trim() || f.name.replace(/\.pdf$/i, "");
+    const key = "books/library-" + slugify(title) + ".pdf";
+    await uploadPdfToR2(f, key, pct => { st.textContent = "Uploading “" + f.name + "” to R2… " + pct + "%"; });
+    lbCloudflareKey = key; $("lbCloudflareKey").value = key;
+    $("lbDownloadUrl").value = WORKER_URL + "/download/" + key;
+    st.textContent = "Uploaded ✓ " + key + " — read & download links now point at R2.";
+  }catch(err){ st.textContent = "Upload failed: " + err.message; }
+  input.disabled = false; input.value = "";
+};
+function editLibBook(id){
+  const p = libBooks().find(x => x.id === id); if (!p) return;
+  resetLibBookForm();
+  $("lbTitle").textContent = "Edit Library Book"; $("lbId").value = id;
+  $("lbName").value = p.name || ""; $("lbAuthor").value = p.author || "";
+  $("lbLanguage").value = p.language || ""; $("lbDesc").value = p.description || "";
+  $("lbCategory").value = p.categoryId || "";
+  $("lbDownloadUrl").value = p.downloadUrl || "";
+  lbCloudflareKey = p.cloudflareKey || ""; $("lbCloudflareKey").value = lbCloudflareKey;
+  if (lbCloudflareKey) $("lbPdfStatus").textContent = "Current R2 file: " + lbCloudflareKey + " — pick a new PDF to replace it.";
+  $("lbDownloadPrice").value = (p.downloadPrice != null ? p.downloadPrice : "");
+  $("lbPageCount").value = (p.pageCount != null ? p.pageCount : "");
+  $("lbViews").value = p.views || 0; $("lbDownloads").value = p.downloads || 0; $("lbFavorites").value = p.favorites || 0;
+  lbKept = (p.images && p.images.length ? p.images : (p.imageUrl ? [p.imageUrl] : [])).slice();
+  renderLbThumbs();
+  $("libBookFormCard").style.display = "block"; window.scrollTo({top:0, behavior:"smooth"});
+}
+$("lbSave").onclick = async () => {
+  const name = $("lbName").value.trim(), cat = $("lbCategory").value;
+  if (!name || !cat){ $("lbOk").style.display = "none"; alert("Please fill title and category. If there is no category to pick, add a library category first."); return; }
+  const btn = $("lbSave"); btn.disabled = true; btn.textContent = "Saving…";
+  try{
+    const id = $("lbId").value || null;
+    const old = id ? libBooks().find(x => x.id === id) : null;
+    if (lbNewFiles.length) btn.textContent = `Uploading ${lbNewFiles.length} photo${lbNewFiles.length === 1 ? "" : "s"}…`;
+    const uploaded = [];
+    for (const f of lbNewFiles){
+      const up = await uploadImage(f, "library-images");
+      uploaded.push(up.url);
+    }
+    const images = lbKept.concat(uploaded);
+    const imageUrl = images[0] || "";
+    const dlRaw = $("lbDownloadPrice").value.trim();
+    const downloadPrice = dlRaw === "" ? null : Number(dlRaw);
+    const pcRaw = $("lbPageCount").value.trim();
+    const pageCount = pcRaw === "" ? null : Number(pcRaw);
+    const data = {name, author: $("lbAuthor").value.trim(), language: $("lbLanguage").value.trim(),
+      categoryId: cat, description: $("lbDesc").value.trim(),
+      images, imageUrl, downloadUrl: $("lbDownloadUrl").value.trim(),
+      readUrl: lbCloudflareKey ? (WORKER_URL + "/read/" + lbCloudflareKey) : (old?.readUrl || ""),
+      cloudflareKey: lbCloudflareKey,
+      downloadPrice, pageCount,
+      views: statVal("lbViews"), downloads: statVal("lbDownloads"), favorites: statVal("lbFavorites"),
+      createdAt: old?.createdAt || serverTimestamp()};
+    if (id) await updateDoc(doc(db, "libraryBooks", id), data);
+    else await addDoc(collection(db, "libraryBooks"), data);
+    $("lbOk").style.display = "block";
+    await refreshAll(); $("libBookFormCard").style.display = "none";
+  }catch(e){ alert("Save failed: " + e.message); }
+  btn.disabled = false; btn.textContent = "Save Library Book";
+};
+async function delLibBook(id){
+  const p = libBooks().find(x => x.id === id); if (!p) return;
+  if (!confirm(`Delete "${p.name}" from the Library? This cannot be undone.`)) return;
+  try{ await deleteDoc(doc(db, "libraryBooks", id)); await refreshAll(); }
+  catch(e){ alert("Delete failed: " + e.message); }
 }
 
 /* ---------------- submissions (public submit -> admin approval) ---------------- */
